@@ -1,0 +1,20 @@
+{
+  "systems": {
+    "Sol":    {"demand": {"food": 1.4, "ore": 0.8, "tech": 0.9, "medicine": 1.3}, "fuel": 40, "faction": "Federation"},
+    "Alpha":  {"demand": {"food": 0.7, "ore": 1.5, "tech": 1.1, "medicine": 0.8}, "fuel": 45, "faction": "Federation"},
+    "Vega":   {"demand": {"food": 0.9, "ore": 1.2, "tech": 1.6, "medicine": 0.7}, "fuel": 55, "faction": "Guild"},
+    "Rigel":  {"demand": {"food": 1.2, "ore": 0.6, "tech": 0.7, "medicine": 1.6}, "fuel": 60, "faction": "Frontier"},
+    "Cygnus": {"demand": {"food": 0.8, "ore": 1.4, "tech": 1.3, "medicine": 1.0}, "fuel": 50, "faction": "Guild"}
+  },
+  "goods": {"food": 10, "ore": 25, "tech": 80, "medicine": 60},
+  "layout": {
+    "Sol": [0.16, 0.55], "Alpha": [0.38, 0.82], "Vega": [0.62, 0.62],
+    "Rigel": [0.52, 0.22], "Cygnus": [0.86, 0.40]
+  },
+  "lanes": [["Sol","Alpha"],["Sol","Rigel"],["Alpha","Vega"],
+            ["Vega","Rigel"],["Vega","Cygnus"],["Rigel","Cygnus"]],
+  "colors": {
+    "Sol": [1.00,0.85,0.35,1], "Alpha": [0.55,0.85,1.00,1], "Vega": [1.00,0.55,0.75,1],
+    "Rigel": [0.65,1.00,0.55,1], "Cygnus": [0.85,0.65,1.00,1]
+  }
+}
