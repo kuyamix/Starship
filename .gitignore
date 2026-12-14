@@ -1,0 +1,38 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# --- virtualenv ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- packaging / build ---
+build/
+dist/
+*.spec
+*.egg-info/
+.eggs/
+
+# --- test / tooling caches ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- IDE / OS ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# --- local saves / logs ---
+saves/
+quicksave.json
+*.log
+.env

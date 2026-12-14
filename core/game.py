@@ -10,7 +10,9 @@ from .config import (START_CASH, DAYS, DAY_SECONDS, RUN_SECONDS, SIM_TICK,
                      FACTIONS, FACTION_NAMES, DELIVERY_BASE_DAYS,
                      DELIVERY_DAYS_PER_TRIP, DELIVERY_JITTER_DAYS,
                      EVENT_FIRST_DAY, EVENT_INTERVAL_DAYS,
-                     REP_MIN, REP_MAX)
+                     REP_MIN, REP_MAX,
+                     LANE_PAIRS, LANE_DISCOUNT, OFFLANE_PENALTY,
+                     TRAVEL_BASE_SECONDS, TRAVEL_PER_FUEL)
 from .models import Ship, make_ship, shipped, is_docked
 from .economy import new_market, drift_markets, make_contract, net_worth
 
@@ -110,13 +112,22 @@ class Game:
             if len(series) > 600:
                 del series[0]
 
-    # ----------------------------------------------------------- reputation
     def _add_rep(self, system: str, delta: int) -> None:
         faction = FACTIONS.get(system)
         if faction is None:
             return
         self.rep[faction] = max(REP_MIN, min(REP_MAX,
                                             self.rep.get(faction, 0) + delta))
+
+    # ------------------------------------------------------------- fuel rule
+    def jump_cost(self, origin: str, dest: str) -> int:
+        base = SYSTEMS[dest]["fuel"]
+        if frozenset((origin, dest)) in LANE_PAIRS:
+            return max(1, int(round(base * (1.0 - LANE_DISCOUNT))))
+        return int(round(base * (1.0 + OFFLANE_PENALTY)))
+
+    def travel_time(self, cost: float, speed: float) -> float:
+        return (TRAVEL_BASE_SECONDS + cost * TRAVEL_PER_FUEL) / max(0.2, speed)
 
     # ----------------------------------------------------------------- clock
     def step(self, dt: float) -> None:
@@ -141,6 +152,8 @@ class Game:
                 self.explored.add(tr["dest"])
                 self.record_prices(tr["dest"])
                 self.emit(f"{ship.name} docked at {tr['dest']}.")
+
+        self._run_plans()
 
         for s in SYSTEMS:
             board = self.offers[s]
@@ -214,12 +227,12 @@ class Game:
         ship = self.ships[index]
         if self.over or ship.travel or dest == ship.loc:
             return
-        cost = SYSTEMS[dest]["fuel"]
+        cost = self.jump_cost(ship.loc, dest)
         if ship.fuel < cost:
             self.emit(f"{ship.name}: needs {cost} fuel, has {ship.fuel:.0f}.")
             return
         ship.fuel -= cost
-        dur = (8.0 + cost * 0.08) / max(0.2, ship.speed)
+        dur = self.travel_time(cost, ship.speed)
         ship.travel = {"dest": dest, "start_t": self.t,
                        "arrive_t": self.t + dur, "dur": dur}
         self.emit(f"{ship.name} departing for {dest} (~{dur:0.0f}s).")
@@ -244,8 +257,7 @@ class Game:
         self.focus = index
 
     # ---------------------------------------------------------------- trade
-    def buy(self, good: str, want: int | None = None) -> None:
-        ship = self.focus_ship
+    def _buy_ship(self, ship: Ship, good: str, want: int | None = None) -> None:
         if self.over or not is_docked(ship):
             return
         m = self.markets[ship.loc]
@@ -261,8 +273,10 @@ class Game:
         m[good] = round(min(p * 1.4, p * (1 + TRADE_IMPACT * qty)), 2)
         self.emit(f"{ship.name}: bought {qty} {good} at ${p:,.0f}.")
 
-    def sell(self, good: str, want: int | None = None) -> None:
-        ship = self.focus_ship
+    def buy(self, good: str, want: int | None = None) -> None:
+        self._buy_ship(self.focus_ship, good, want)
+
+    def _sell_ship(self, ship: Ship, good: str, want: int | None = None) -> None:
         if self.over or not is_docked(ship):
             return
         have = ship.cargo[good]
@@ -276,6 +290,9 @@ class Game:
         ship.cargo[good] -= qty
         m[good] = round(max(p * 0.6, p * (1 - TRADE_IMPACT * qty)), 2)
         self.emit(f"{ship.name}: sold {qty} {good} for ${p * SELL_MARGIN * qty:,.0f}.")
+
+    def sell(self, good: str, want: int | None = None) -> None:
+        self._sell_ship(self.focus_ship, good, want)
 
     # ------------------------------------------------------ contracts (long)
     def accept(self, index: int) -> None:
@@ -469,3 +486,153 @@ class Game:
         ship.tank += spec.get("tank", 0)
         ship.speed *= 1.0 + spec.get("speed", 0.0)
         self.emit(f"{ship.name}: {spec['name']} Lv{level + 1} installed.")
+
+    # ------------------------------------------------------------- planning
+    def add_plan_step(self, index: int, st: dict) -> None:
+        ship = self.ships[index]
+        ship.plan.append(st)
+        ship.plan_blocked = ""
+
+    def remove_plan_step(self, index: int, step_index: int) -> None:
+        ship = self.ships[index]
+        if not (0 <= step_index < len(ship.plan)):
+            return
+        ship.plan.pop(step_index)
+        if step_index < ship.plan_i:
+            ship.plan_i -= 1
+        ship.plan_i = min(ship.plan_i, len(ship.plan))
+        ship.plan_blocked = ""
+
+    def clear_plan(self, index: int) -> None:
+        ship = self.ships[index]
+        ship.plan = []
+        ship.plan_i = 0
+        ship.plan_blocked = ""
+        ship.plan_active = False
+
+    def retry_plan(self, index: int) -> None:
+        self.ships[index].plan_blocked = ""
+
+    def start_plan(self, index: int) -> None:
+        ship = self.ships[index]
+        if not ship.plan:
+            return
+        if ship.plan_i >= len(ship.plan):
+            ship.plan_i = 0
+        ship.plan_blocked = ""
+        ship.plan_active = True
+        self.emit(f"{ship.name}: route enacted.")
+
+    def stop_plan(self, index: int) -> None:
+        ship = self.ships[index]
+        ship.plan_active = False
+        self.emit(f"{ship.name}: route stopped.")
+
+    def plan_fuel_estimate(self, index: int) -> dict:
+        ship = self.ships[index]
+        loc, fuel = ship.loc, ship.fuel
+        total = 0
+        ok = True
+        offlane = 0
+        for st in ship.plan:
+            if st.get("kind") == "go":
+                dest = st.get("arg", "")
+                if dest == loc:
+                    continue
+                c = self.jump_cost(loc, dest)
+                total += c
+                if frozenset((loc, dest)) not in LANE_PAIRS:
+                    offlane += 1
+                fuel -= c
+                if fuel < 0:
+                    ok = False
+                loc = dest
+            elif st.get("kind") == "refuel":
+                fuel = ship.tank
+        return {"total": total, "current": ship.fuel, "ok": ok,
+                "offlane": offlane}
+
+    def _advance_plan(self, ship: Ship) -> None:
+        ship.plan_i += 1
+        if ship.plan_i >= len(ship.plan):
+            ship.plan_active = False
+            self.emit(f"{ship.name}: route complete.")
+
+    def _block_plan(self, ship: Ship, reason: str) -> None:
+        if ship.plan_blocked != reason:
+            ship.plan_blocked = reason
+            self.emit(f"{ship.name}: plan blocked - {reason}")
+
+    def _run_plans(self) -> None:
+        if self.over:
+            return
+        for i, ship in enumerate(self.ships):
+            if (not ship.plan or not ship.plan_active or ship.plan_blocked
+                    or ship.plan_i >= len(ship.plan)):
+                continue
+            guard = 0
+            while (not ship.travel and not ship.plan_blocked
+                   and ship.plan_i < len(ship.plan) and guard < 12
+                   and not self.over):
+                guard += 1
+                if not self._run_plan_step(i):
+                    break
+
+    def _run_plan_step(self, i: int) -> bool:
+        ship = self.ships[i]
+        st = ship.plan[ship.plan_i]
+        kind = st.get("kind")
+        arg = st.get("arg", "")
+        qty = int(st.get("qty", 0) or 0)
+
+        if kind == "go":
+            if ship.loc == arg:
+                self._advance_plan(ship)
+                return True
+            cost = self.jump_cost(ship.loc, arg)
+            if ship.fuel < cost:
+                self._block_plan(ship, f"needs {cost} fuel to reach {arg} "
+                                       f"- add a refuel step")
+                return False
+            self.send(i, arg)
+            return False
+
+        if kind == "buy":
+            before = ship.cargo.get(arg, 0)
+            self._buy_ship(ship, arg, qty or None)
+            if ship.cargo.get(arg, 0) > before:
+                self._advance_plan(ship)
+                return True
+            self._block_plan(ship, f"could not buy {arg} at {ship.loc}")
+            return False
+
+        if kind == "sell":
+            before = ship.cargo.get(arg, 0)
+            self._sell_ship(ship, arg, qty or None)
+            if ship.cargo.get(arg, 0) < before:
+                self._advance_plan(ship)
+                return True
+            self._block_plan(ship, f"could not sell {arg} at {ship.loc}")
+            return False
+
+        if kind == "deliver":
+            if self.deliver_all(dest=ship.loc) > 0:
+                self._advance_plan(ship)
+                return True
+            self._block_plan(ship, f"nothing to deliver at {ship.loc}")
+            return False
+
+        if kind == "refuel":
+            if ship.fuel >= ship.tank:
+                self._advance_plan(ship)
+                return True
+            before = ship.fuel
+            self.refuel(i)
+            if ship.fuel > before:
+                self._advance_plan(ship)
+                return True
+            self._block_plan(ship, "no cash to refuel")
+            return False
+
+        self._advance_plan(ship)
+        return True

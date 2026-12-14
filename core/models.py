@@ -23,6 +23,10 @@ class Ship:
     cargo: dict = field(default_factory=lambda: {g: 0 for g in GOODS})
     travel: dict | None = None
     upgrades: dict = field(default_factory=dict)
+    plan: list = field(default_factory=list)   # [{"kind","arg","qty"}, ...]
+    plan_i: int = 0                            # next step to run
+    plan_blocked: str = ""                     # non-empty = paused with reason
+    plan_active: bool = False                  # new: route is being executed
 
     @property
     def class_name(self) -> str:

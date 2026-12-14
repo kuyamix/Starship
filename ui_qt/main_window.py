@@ -13,6 +13,7 @@ from core import save as savemod
 
 from .tabs import (FleetTab, CargoTab, MarketTab, ContractsTab, MapTab,
                    ShipyardTab)
+from .plan_tab import PlanTab
 from .dialogs import SaveLoadDialog, SummaryDialog, slot_path, SLOT_DIR
 
 
@@ -59,8 +60,10 @@ class MainWindow(QMainWindow):
         self.contracts_tab = ContractsTab(self)
         self.map_tab = MapTab(self)
         self.shipyard_tab = ShipyardTab(self)
+        self.plan_tab = PlanTab(self)
         self.tabs = [self.fleet_tab, self.cargo_tab, self.market_tab,
-                     self.contracts_tab, self.map_tab, self.shipyard_tab]
+                     self.contracts_tab, self.map_tab, self.shipyard_tab,
+                     self.plan_tab]
 
         self.tab_widget = QTabWidget()
         self.tab_widget.addTab(self.fleet_tab, "Fleet")
@@ -69,6 +72,7 @@ class MainWindow(QMainWindow):
         self.tab_widget.addTab(self.contracts_tab, "Contracts")
         self.tab_widget.addTab(self.map_tab, "Map")
         self.tab_widget.addTab(self.shipyard_tab, "Shipyard")
+        self.tab_widget.addTab(self.plan_tab, "Route")
         root.addWidget(self.tab_widget, 1)
 
         self.setCentralWidget(central)
@@ -262,8 +266,8 @@ class MainWindow(QMainWindow):
         for s in SYSTEMS:
             if s == ship.loc:
                 continue
-            cost = SYSTEMS[s]["fuel"]
-            dur = (8.0 + cost * 0.08) / max(0.2, ship.speed)
+            cost = g.jump_cost(ship.loc, s)
+            dur = g.travel_time(cost, ship.speed)
             b = QPushButton(f"{s}    {cost} fuel    ~{dur:.0f}s")
             b.clicked.connect(
                 lambda _=False, d=dlg, dest=s: (d.done(1), g.send(index, dest)))

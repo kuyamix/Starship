@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from kivy.core.text import Label as CoreLabel
 from kivy.graphics import Color, Line, Ellipse, Rectangle
 from kivy.metrics import dp, sp
@@ -29,8 +30,6 @@ def left_label(text="", **kw):
 
 
 class StarMap(Widget):
-    """Systems, lanes, and every ship. Tap a system to send the focused ship."""
-
     def __init__(self, game, on_jump=None, **kw):
         super().__init__(**kw)
         self.game = game

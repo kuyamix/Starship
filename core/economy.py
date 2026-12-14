@@ -22,8 +22,15 @@ def drift_markets(markets: dict, rng) -> None:
 
 
 def make_contract(system, markets, explored, crew, now_t, rng, rep=None) -> Contract:
-    dest = rng.choice([s for s in SYSTEMS if s != system])
     good = rng.choice(list(GOODS))
+
+    # Destination = a system that actually wants this good: pick from the two
+    # most expensive markets for it (never the cheapest) so you can't just
+    # buy at the destination and deliver on the spot.
+    candidates = [s for s in SYSTEMS if s != system]
+    candidates.sort(key=lambda s: markets[s][good], reverse=True)
+    dest = rng.choice(candidates[:2])
+
     qty = rng.randint(CONTRACT_QTY_MIN, CONTRACT_QTY_MAX)
     ref = markets[dest][good]
     known = [markets[s][good] for s in explored]

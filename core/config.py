@@ -5,7 +5,7 @@ from pathlib import Path
 
 START_CASH    = 2500
 DAYS          = 60
-DAY_SECONDS   = 30.0
+DAY_SECONDS   = 120.0
 RUN_SECONDS   = DAYS * DAY_SECONDS
 SIM_TICK      = 1 / 20.0
 MARKET_EVERY  = 1.5
@@ -72,3 +72,13 @@ SYSTEM_COLORS  = {k: tuple(v) for k, v in _DATA["colors"].items()}
 
 FACTIONS       = {s: cfg.get("faction", "Independent") for s, cfg in SYSTEMS.items()}
 FACTION_NAMES  = sorted(set(FACTIONS.values()))
+
+# --- trade lanes -----------------------------------------------------
+LANE_DISCOUNT   = 0.25   # 25% off fuel for jumping along a charted lane
+OFFLANE_PENALTY = 0.50   # +50% for a direct jump through uncharted space
+LANE_PAIRS = {frozenset(p) for p in LANES}
+
+# --- travel time ------------------------------------------------------
+TRAVEL_BASE_SECONDS = 40.0   # was hard-coded 8.0
+TRAVEL_PER_FUEL     = 0.15   # was hard-coded 0.08
+
