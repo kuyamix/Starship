@@ -1,0 +1,39 @@
+body { margin:0; background:#0f121a; color:#d7deec; font:13px system-ui,sans-serif; }
+#top { position:sticky; top:0; z-index:5; background:#121722; padding:6px 8px; border-bottom:1px solid #1e2637; }
+#status { white-space:pre-line; font-family:monospace; font-size:12px; margin-bottom:3px; }
+button { background:#1f2940; color:#d7deec; border:1px solid #2c3a57; border-radius:4px; padding:5px 8px; margin:1px; font-size:12px; }
+button:disabled { opacity:.35; }
+#tabs { display:flex; flex-wrap:wrap; gap:2px; padding:4px 6px; background:#121722; border-bottom:1px solid #1e2637; }
+#tabs button.on { background:#2b3a55; border-color:#4a5c80; }
+#content { padding:6px 8px; }
+.card { border:1px solid #1e2637; border-radius:6px; padding:6px 8px; margin:5px 0; background:#131823; }
+.rowline { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin:3px 0; }
+table { border-collapse:collapse; width:100%; font-size:12px; }
+td, th { border-bottom:1px solid #1e2637; padding:3px; text-align:right; }
+th:first-child, td:first-child { text-align:left; }
+h3 { margin:10px 0 4px; font-size:13px; color:#7fa8ff; }
+.small { color:#8fa0bd; font-size:11px; }
+#log { margin:0 8px 12px; padding:6px; background:#0c1018; border:1px solid #1e2637; font-size:11px; max-height:130px; overflow:auto; white-space:pre-wrap; }
+.cheap { color:#5ce08a; } .dear { color:#ff7a7a; } .muted { color:#5a6579; }
+
+.menu { position:relative; display:inline-block; }
+.menu > summary { list-style:none; cursor:pointer; background:#1f2940;
+  border:1px solid #2c3a57; border-radius:4px; padding:5px 8px; font-size:12px; }
+.menu > summary::-webkit-details-marker { display:none; }
+.menu-panel { position:absolute; top:32px; left:0; z-index:50; background:#161c29;
+  border:1px solid #2c3a57; border-radius:4px; padding:4px; min-width:190px;
+  display:flex; flex-direction:column; gap:2px; }
+.menu-panel button { text-align:left; width:100%; margin:0; }
+.menu-title { color:#7fa8ff; font-size:11px; padding:4px 4px 2px; }
+
+.modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100; padding:20px; }
+.modal-box { background:#161c29; border:1px solid #2c3a57; border-radius:6px;
+             padding:10px; margin:50px auto; max-width:420px; }
+
+.starmap { width:100%; max-width:520px; display:block; margin:0 auto;
+  background:#0d1119; border:1px solid #1e2637; border-radius:6px; }
+.starmap .lane { stroke:#455a78; stroke-width:.6; opacity:.55; }
+.starmap text { fill:#d7deec; font-size:3px; }
+.starmap text.sub { fill:#8fa0bd; font-size:2.2px; }
+
+@media (max-width: 520px) { #tabs { display:none; } }

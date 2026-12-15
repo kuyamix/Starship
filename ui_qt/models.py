@@ -1,12 +1,17 @@
 from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex
 from PySide6.QtGui import QColor, QBrush
 
-from core.config import GOODS, SYSTEMS, SELL_MARGIN, DAY_SECONDS
+from core.config import GOODS, SYSTEMS, SELL_MARGIN, DAY_SECONDS, STOCK_TARGET
 from core.models import shipped, is_docked
 
 ALIGN_L = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 ALIGN_R = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 ALIGN_C = int(Qt.AlignmentFlag.AlignCenter)
+
+
+def _stock_bar(stock):
+    n = int(round(6 * min(1.0, stock / (STOCK_TARGET * 1.5))))
+    return "▇" * n + "▁" * (6 - n)
 
 
 class _Base(QAbstractTableModel):
@@ -23,7 +28,6 @@ class _Base(QAbstractTableModel):
         self.beginResetModel()
         self.endResetModel()
 
-    # --- Qt plumbing -------------------------------------------------
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else self._rows()
 
@@ -48,7 +52,6 @@ class _Base(QAbstractTableModel):
             return ALIGN_L if c == 0 else ALIGN_R
         return None
 
-    # --- refresh -----------------------------------------------------
     def refresh(self):
         n = self._rows()
         if n != self._n:
@@ -59,7 +62,6 @@ class _Base(QAbstractTableModel):
             self.dataChanged.emit(self.index(0, 0),
                                   self.index(n - 1, self.columnCount() - 1))
 
-    # --- to override -------------------------------------------------
     def _rows(self):
         return 0
 
@@ -94,7 +96,7 @@ class FleetModel(_Base):
 
 
 class MarketModel(_Base):
-    HEADERS = ("Good", "Buy", "Sell", "Aboard")
+    HEADERS = ("Good", "Buy", "Sell", "Aboard", "Stock")
 
     def _rows(self):
         return len(GOODS)
@@ -112,11 +114,13 @@ class MarketModel(_Base):
             return f"${p * SELL_MARGIN:,.0f}"
         if c == 3:
             return str(s.cargo[good])
+        if c == 4:
+            return f"{g.stock[s.loc][good]:.0f}"
         return ""
 
 
 class OfferModel(_Base):
-    HEADERS = ("Qty", "Loads", "Good", "To", "Pay", "Offer")
+    HEADERS = ("Kind", "Qty", "Loads", "Good", "To", "Pay", "Bond", "Offer")
 
     def _here(self):
         s = self.game.focus_ship
@@ -130,23 +134,27 @@ class OfferModel(_Base):
         g = self.game
         ct = g.offers[self._here()][r]
         if c == 0:
-            return str(ct.qty)
+            return ct.kind + (" ↳" if ct.chain else "")
         if c == 1:
+            return str(ct.qty)
+        if c == 2:
             cap = max(1, g.best_cap())
             return str((ct.qty + cap - 1) // cap)
-        if c == 2:
-            return ct.good
         if c == 3:
-            return ct.dest
+            return ct.good
         if c == 4:
-            return f"${ct.pay:,.0f}"
+            return ct.dest
         if c == 5:
+            return f"${ct.pay:,.0f}"
+        if c == 6:
+            return f"${ct.deposit:,.0f}"
+        if c == 7:
             return f"{max(0.0, (ct.due_t - g.t) / DAY_SECONDS):0.1f}d"
         return ""
 
 
 class ActiveModel(_Base):
-    HEADERS = ("Good", "To", "Done", "Pay", "Due", "Ready")
+    HEADERS = ("Kind", "Good", "To", "Done", "Pay", "Bond", "Due", "Ready")
 
     def _rows(self):
         return len(self.game.active)
@@ -155,21 +163,25 @@ class ActiveModel(_Base):
         g = self.game
         ct = g.active[r]
         if c == 0:
-            return ct.good
+            return ct.kind + (" ↳" if ct.chain else "")
         if c == 1:
-            return ct.dest
+            return ct.good
         if c == 2:
-            return f"{ct.delivered}/{ct.qty}"
+            return ct.dest
         if c == 3:
-            return f"${ct.pay:,.0f}"
+            return f"{ct.delivered}/{ct.qty}"
         if c == 4:
-            return f"{max(0.0, (ct.due_t - g.t) / DAY_SECONDS):0.1f}d"
+            return f"${ct.pay:,.0f}"
         if c == 5:
+            return f"${ct.deposit:,.0f}"
+        if c == 6:
+            return f"{max(0.0, (ct.due_t - g.t) / DAY_SECONDS):0.1f}d"
+        if c == 7:
             return "unload here" if g.ship_for_contract(ct) else "need cargo"
         return ""
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if index.isValid() and index.column() == 5:
+        if index.isValid() and index.column() == 7:
             g = self.game
             r = index.row()
             if role == Qt.ItemDataRole.ForegroundRole and r < len(g.active):
@@ -182,7 +194,7 @@ class ActiveModel(_Base):
 
 
 class PriceGridModel(QAbstractTableModel):
-    """Goods x systems price matrix. Cheapest green, dearest red, ? unknown."""
+    """Goods x systems price matrix + stock bar."""
 
     def __init__(self, game):
         super().__init__()
@@ -216,7 +228,9 @@ class PriceGridModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             if sysn not in g.explored:
                 return "?"
-            return f"${g.markets[sysn][good]:,.0f}"
+            p = g.markets[sysn][good]
+            st = g.stock[sysn][good]
+            return f"${p:,.0f}\n{_stock_bar(st)} {st:.0f}"
 
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return ALIGN_C

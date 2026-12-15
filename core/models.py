@@ -23,10 +23,10 @@ class Ship:
     cargo: dict = field(default_factory=lambda: {g: 0 for g in GOODS})
     travel: dict | None = None
     upgrades: dict = field(default_factory=dict)
-    plan: list = field(default_factory=list)   # [{"kind","arg","qty"}, ...]
-    plan_i: int = 0                            # next step to run
-    plan_blocked: str = ""                     # non-empty = paused with reason
-    plan_active: bool = False                  # new: route is being executed
+    plan: list = field(default_factory=list)
+    plan_i: int = 0
+    plan_blocked: str = ""
+    plan_active: bool = False
 
     @property
     def class_name(self) -> str:
@@ -50,6 +50,9 @@ class Contract:
     due_t: float
     accepted_t: float | None = None
     delivered: int = 0
+    kind: str = "standard"
+    deposit: float = 0.0
+    chain: int = 0
 
     @property
     def remaining(self) -> int:

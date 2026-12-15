@@ -1,51 +1,75 @@
 from __future__ import annotations
-from .config import (SYSTEMS, GOODS, FACTIONS, DRIFT_PULL, DRIFT_SIGMA,
-                     DAY_SECONDS, CONTRACT_QTY_MIN, CONTRACT_QTY_MAX,
+
+import math
+
+from .config import (SYSTEMS, GOODS, FACTIONS, DAY_SECONDS,
+                     CONTRACT_QTY_MIN, CONTRACT_QTY_MAX,
                      CONTRACT_PAY_MIN, CONTRACT_PAY_MAX, OFFER_DAYS,
-                     REP_PAY_PER_POINT, REP_MIN, REP_MAX)
+                     REP_PAY_PER_POINT, REP_MIN, REP_MAX,
+                     STOCK_TARGET, STOCK_EXP, STOCK_MIN_FACTOR,
+                     STOCK_MAX_FACTOR, STOCK_REGEN_DAY, STOCK_NOISE,
+                     MARKET_EVERY, CONTRACT_KINDS, CONTRACT_DEPOSIT,
+                     rep_tier_index)
 from .models import Contract
 
 
-def new_market(system: str, rng) -> dict:
-    d = SYSTEMS[system]["demand"]
-    return {g: round(GOODS[g] * d[g] * rng.uniform(0.95, 1.05), 2) for g in GOODS}
+def price_from_stock(system: str, good: str, stock: float) -> float:
+    base = GOODS[good] * SYSTEMS[system]["demand"][good]
+    factor = (STOCK_TARGET / max(stock, 1.0)) ** STOCK_EXP
+    factor = max(STOCK_MIN_FACTOR, min(STOCK_MAX_FACTOR, factor))
+    return round(base * factor, 2)
 
 
-def drift_markets(markets: dict, rng) -> None:
+def new_stock(rng):
+    return {s: {g: round(STOCK_TARGET * rng.uniform(0.92, 1.08), 1)
+                for g in GOODS}
+            for s in SYSTEMS}
+
+
+def drift_stock(stock, rng):
+    frac = MARKET_EVERY / DAY_SECONDS
     for s in SYSTEMS:
         for g in GOODS:
-            target = GOODS[g] * SYSTEMS[s]["demand"][g]
-            p = markets[s][g]
-            p += (target - p) * DRIFT_PULL + rng.gauss(0.0, target * DRIFT_SIGMA)
-            p = min(target * 1.4, max(target * 0.6, p))
-            markets[s][g] = round(p, 2)
+            st = stock[s][g]
+            st += (STOCK_TARGET - st) * STOCK_REGEN_DAY * frac
+            st += rng.gauss(0.0, STOCK_NOISE * STOCK_TARGET) * math.sqrt(frac)
+            stock[s][g] = max(1.0, round(st, 1))
 
 
 def make_contract(system, markets, explored, crew, now_t, rng, rep=None) -> Contract:
     good = rng.choice(list(GOODS))
 
-    # Destination = a system that actually wants this good: pick from the two
-    # most expensive markets for it (never the cheapest) so you can't just
-    # buy at the destination and deliver on the spot.
     candidates = [s for s in SYSTEMS if s != system]
     candidates.sort(key=lambda s: markets[s][good], reverse=True)
     dest = rng.choice(candidates[:2])
 
-    qty = rng.randint(CONTRACT_QTY_MIN, CONTRACT_QTY_MAX)
+    faction = FACTIONS.get(dest)
+    level = max(REP_MIN, min(REP_MAX, (rep or {}).get(faction, 0)))
+    tier = rep_tier_index(level)
+
+    allowed = [name for name, spec in CONTRACT_KINDS.items()
+               if tier >= spec["min_tier"]]
+    weights = [CONTRACT_KINDS[name]["chance"] for name in allowed]
+    kind = rng.choices(allowed, weights=weights, k=1)[0]
+    kspec = CONTRACT_KINDS[kind]
+
+    qty = max(1, int(round(rng.randint(CONTRACT_QTY_MIN, CONTRACT_QTY_MAX)
+                          * kspec["qty"])))
     ref = markets[dest][good]
     known = [markets[s][good] for s in explored]
     if known:
         ref = max(ref, min(known))
 
-    faction = FACTIONS.get(dest)
-    level = max(REP_MIN, min(REP_MAX, (rep or {}).get(faction, 0)))
     bonus = 1.0 + REP_PAY_PER_POINT * level
+    if tier >= 2:
+        bonus += 0.10
 
     pay = round(qty * ref * rng.uniform(CONTRACT_PAY_MIN, CONTRACT_PAY_MAX)
-                * bonus + crew * 12, 2)
-    days = rng.uniform(*OFFER_DAYS)
+                * kspec["pay"] * bonus + crew * 12, 2)
+    days = rng.uniform(*OFFER_DAYS) * kspec["days"]
     return Contract(origin=system, dest=dest, good=good, qty=qty, pay=pay,
-                    due_t=now_t + days * DAY_SECONDS)
+                    due_t=now_t + days * DAY_SECONDS, kind=kind,
+                    deposit=round(pay * CONTRACT_DEPOSIT, 2))
 
 
 def net_worth(cash, ships, markets) -> float:

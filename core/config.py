@@ -82,3 +82,48 @@ LANE_PAIRS = {frozenset(p) for p in LANES}
 TRAVEL_BASE_SECONDS = 40.0   # was hard-coded 8.0
 TRAVEL_PER_FUEL     = 0.15   # was hard-coded 0.08
 
+# --- supply / stock ----------------------------------------------------
+STOCK_TARGET      = 120
+STOCK_EXP         = 0.45
+STOCK_MIN_FACTOR  = 0.55
+STOCK_MAX_FACTOR  = 1.75
+STOCK_REGEN_DAY   = 0.20
+STOCK_NOISE       = 0.04
+
+# --- refining ----------------------------------------------------------
+REFINE_IN        = "ore"
+REFINE_IN_QTY    = 2
+REFINE_OUT       = "metal"
+REFINE_OUT_QTY   = 1
+REFINE_FEE       = 25
+REFINE_MIN_DAYS  = 0.25
+
+# --- contract kinds / bonds / tiers -----------------------------------
+CONTRACT_KINDS = {
+    "standard": {"chance": 0.55, "pay": 1.00, "qty": 1.00, "days": 1.00, "min_tier": 0},
+    "rush":     {"chance": 0.20, "pay": 1.60, "qty": 0.75, "days": 0.55, "min_tier": 1},
+    "priority": {"chance": 0.10, "pay": 1.80, "qty": 1.25, "days": 1.00, "min_tier": 2},
+    "bulk":     {"chance": 0.15, "pay": 1.20, "qty": 2.00, "days": 1.00, "min_tier": 3},
+}
+CONTRACT_DEPOSIT      = 0.10    # bond = pay * this, escrowed on accept
+CONTRACT_FAIL_REP     = -2      # rep change on drop / expiry
+CONTRACT_MIN_DAYS     = 2.5
+CONTRACT_CHAIN_CHANCE = 0.35
+CONTRACT_CHAIN_MAX    = 2
+CONTRACT_CHAIN_QTY    = 1.3
+CONTRACT_CHAIN_PAY    = 1.4
+
+REP_TIER_AT    = (0, 5, 12, 20)
+REP_TIER_NAMES = ("Neutral", "Known", "Trusted", "Partner")
+
+
+def rep_tier_index(level: int) -> int:
+    idx = 0
+    for i, at in enumerate(REP_TIER_AT):
+        if level >= at:
+            idx = i
+    return idx
+
+
+def rep_tier(level: int) -> str:
+    return REP_TIER_NAMES[rep_tier_index(level)]

@@ -310,3 +310,33 @@ def test_save_load_roundtrip(tmp_path):
     assert h.explored == g.explored
     assert h.rep == g.rep
     assert [h.rng.random() for _ in range(5)] == [g.rng.random() for _ in range(5)]
+    
+def test_stock_trade_moves_price():
+    g = Game(seed=3)
+    p0 = g.markets["Sol"]["food"]
+    st0 = g.stock["Sol"]["food"]
+    g.buy("food", 10)
+    assert g.stock["Sol"]["food"] < st0
+    assert g.markets["Sol"]["food"] > p0
+
+
+def test_stock_caps_buy():
+    g = Game(seed=3)
+    g._set_stock("Sol", "food", 3)
+    g.buy("food", 10)
+    assert g.focus_ship.cargo["food"] == 3
+    assert g.stock["Sol"]["food"] == 0
+
+
+def test_refine_batch_and_collect():
+    g = Game(seed=1)                 # starts at Sol, refinery rate 60/day
+    ship = g.focus_ship
+    ship.cargo["ore"] = 20
+    cash0 = g.cash
+    assert g.refine(5) == 5          # 5 metal from 10 ore
+    assert ship.cargo["ore"] == 10
+    assert g.cash == cash0 - 25      # flat fee
+    g.run_for(10)                    # 0.25d = 7.5s
+    assert g.warehouse["Sol"] == 5
+    g.collect_refined()
+    assert ship.cargo["metal"] == 5

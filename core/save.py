@@ -2,11 +2,11 @@ from __future__ import annotations
 import json
 import random
 
-from .config import EVENT_FIRST_DAY
+from .config import EVENT_FIRST_DAY, STOCK_TARGET, SYSTEMS, GOODS
 from .game import Game
 from .models import Ship, Contract
 
-VERSION = 2
+VERSION = 3
 
 
 def to_dict(g: Game) -> dict:
@@ -17,6 +17,9 @@ def to_dict(g: Game) -> dict:
         "focus": g.focus, "over": g.over, "reason": g.reason,
         "upkeep_day": g.upkeep_day,
         "rep": g.rep, "next_event_day": g.next_event_day,
+        "stock": g.stock,
+        "refine_jobs": g.refine_jobs,
+        "warehouse": g.warehouse,
         "sim_acc": g.sim_acc, "market_acc": g.market_acc,
         "history_acc": g.history_acc,
         "markets": g.markets,
@@ -37,6 +40,10 @@ def from_dict(d: dict) -> Game:
     g.over = d["over"]; g.reason = d["reason"]; g.upkeep_day = d["upkeep_day"]
     g.rep = d.get("rep", {})
     g.next_event_day = d.get("next_event_day", EVENT_FIRST_DAY)
+    g.stock = d.get("stock") or {s: {gd: float(STOCK_TARGET) for gd in GOODS}
+                                  for s in SYSTEMS}
+    g.refine_jobs = d.get("refine_jobs", [])
+    g.warehouse = d.get("warehouse") or {s: 0 for s in SYSTEMS}
     g.sim_acc = d.get("sim_acc", 0.0)
     g.market_acc = d.get("market_acc", 0.0)
     g.history_acc = d.get("history_acc", 0.0)

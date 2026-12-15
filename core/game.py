@@ -12,9 +12,16 @@ from .config import (START_CASH, DAYS, DAY_SECONDS, RUN_SECONDS, SIM_TICK,
                      EVENT_FIRST_DAY, EVENT_INTERVAL_DAYS,
                      REP_MIN, REP_MAX,
                      LANE_PAIRS, LANE_DISCOUNT, OFFLANE_PENALTY,
-                     TRAVEL_BASE_SECONDS, TRAVEL_PER_FUEL)
-from .models import Ship, make_ship, shipped, is_docked
-from .economy import new_market, drift_markets, make_contract, net_worth
+                     TRAVEL_BASE_SECONDS, TRAVEL_PER_FUEL,
+                     REFINE_IN, REFINE_IN_QTY, REFINE_OUT, REFINE_OUT_QTY,
+                     REFINE_FEE, REFINE_MIN_DAYS,
+                     CONTRACT_KINDS, CONTRACT_DEPOSIT, CONTRACT_FAIL_REP,
+                     CONTRACT_MIN_DAYS, CONTRACT_CHAIN_CHANCE,
+                     CONTRACT_CHAIN_MAX, CONTRACT_CHAIN_QTY,
+                     CONTRACT_CHAIN_PAY, OFFER_DAYS)
+from .models import Ship, Contract, make_ship, shipped, is_docked
+from .economy import (new_stock, drift_stock, price_from_stock,
+                      make_contract, net_worth)
 
 
 class Game:
@@ -33,7 +40,9 @@ class Game:
         self.crew = 2
         self.ships = [make_ship("hauler", 1)]
         self.focus = 0
-        self.markets = {s: new_market(s, self.rng) for s in SYSTEMS}
+        self.stock = new_stock(self.rng)
+        self.markets = {s: {g: price_from_stock(s, g, self.stock[s][g])
+                            for g in GOODS} for s in SYSTEMS}
         self.explored = {"Sol"}
         self.history = {s: {g: [] for g in GOODS} for s in SYSTEMS}
         self.offers = {s: [] for s in SYSTEMS}
@@ -43,6 +52,8 @@ class Game:
         self.upkeep_day = 0
         self.rep = {name: 0 for name in FACTION_NAMES}
         self.next_event_day = EVENT_FIRST_DAY
+        self.refine_jobs = []
+        self.warehouse = {s: 0 for s in SYSTEMS}
         self.sim_acc = self.market_acc = self.history_acc = 0.0
         self.events: list[str] = []
         for s in SYSTEMS:
@@ -129,6 +140,17 @@ class Game:
     def travel_time(self, cost: float, speed: float) -> float:
         return (TRAVEL_BASE_SECONDS + cost * TRAVEL_PER_FUEL) / max(0.2, speed)
 
+    # ---------------------------------------------------------------- stock
+    def _set_stock(self, system: str, good: str, value: float) -> None:
+        self.stock[system][good] = max(0.0, round(value, 1))
+        self.markets[system][good] = price_from_stock(
+            system, good, self.stock[system][good])
+
+    def _reprice_all(self) -> None:
+        for s in SYSTEMS:
+            for g in GOODS:
+                self.markets[s][g] = price_from_stock(s, g, self.stock[s][g])
+
     # ----------------------------------------------------------------- clock
     def step(self, dt: float) -> None:
         self.t += dt
@@ -136,7 +158,8 @@ class Game:
         self.market_acc += dt
         if self.market_acc >= MARKET_EVERY:
             self.market_acc -= MARKET_EVERY
-            drift_markets(self.markets, self.rng)
+            drift_stock(self.stock, self.rng)
+            self._reprice_all()
 
         self.history_acc += dt
         if self.history_acc >= HISTORY_EVERY:
@@ -155,6 +178,14 @@ class Game:
 
         self._run_plans()
 
+        for job in list(self.refine_jobs):
+            if self.t >= job["ready_at"]:
+                self.refine_jobs.remove(job)
+                self.warehouse[job["system"]] = (
+                    self.warehouse.get(job["system"], 0) + job["out_qty"])
+                self.emit(f"Refinery at {job['system']}: "
+                          f"{job['out_qty']} {REFINE_OUT} ready.")
+
         for s in SYSTEMS:
             board = self.offers[s]
             for i in range(len(board) - 1, -1, -1):
@@ -165,9 +196,9 @@ class Game:
             c = self.active[i]
             if self.t >= c.due_t:
                 self.active.pop(i)
-                self._add_rep(c.dest, -1)
+                self._add_rep(c.dest, CONTRACT_FAIL_REP)
                 self.emit(f"Contract expired: {c.delivered}/{c.qty} {c.good} "
-                          f"-> {c.dest}.")
+                          f"-> {c.dest} (bond lost).")
 
         day_now = int(self.t // DAY_SECONDS)
         if day_now > self.upkeep_day:
@@ -260,17 +291,23 @@ class Game:
     def _buy_ship(self, ship: Ship, good: str, want: int | None = None) -> None:
         if self.over or not is_docked(ship):
             return
-        m = self.markets[ship.loc]
-        p = m[good]
+        p = self.markets[ship.loc][good]
         space = ship.cap - shipped(ship)
         afford = int(self.cash // p)
-        qty = min(space, afford) if want is None else min(want, space, afford)
+        stock = int(self.stock[ship.loc][good])
+        qty = min(space, afford, stock) if want is None \
+            else min(want, space, afford, stock)
         if qty <= 0:
-            self.emit("No cargo space." if space <= 0 else "Not enough cash.")
+            if space <= 0:
+                self.emit("No cargo space.")
+            elif stock <= 0:
+                self.emit(f"{good} is out of stock here.")
+            else:
+                self.emit("Not enough cash.")
             return
         self.cash -= p * qty
         ship.cargo[good] += qty
-        m[good] = round(min(p * 1.4, p * (1 + TRADE_IMPACT * qty)), 2)
+        self._set_stock(ship.loc, good, self.stock[ship.loc][good] - qty)
         self.emit(f"{ship.name}: bought {qty} {good} at ${p:,.0f}.")
 
     def buy(self, good: str, want: int | None = None) -> None:
@@ -284,11 +321,10 @@ class Game:
         if qty <= 0:
             self.emit(f"{ship.name} has no {good}.")
             return
-        m = self.markets[ship.loc]
-        p = m[good]
+        p = self.markets[ship.loc][good]
         self.cash += p * SELL_MARGIN * qty
         ship.cargo[good] -= qty
-        m[good] = round(max(p * 0.6, p * (1 - TRADE_IMPACT * qty)), 2)
+        self._set_stock(ship.loc, good, self.stock[ship.loc][good] + qty)
         self.emit(f"{ship.name}: sold {qty} {good} for ${p * SELL_MARGIN * qty:,.0f}.")
 
     def sell(self, good: str, want: int | None = None) -> None:
@@ -305,12 +341,20 @@ class Game:
         board = self.offers[ship.loc]
         if not (0 <= index < len(board)):
             return
-        c = board.pop(index)
+        c = board[index]
+        if self.cash < c.deposit:
+            self.emit(f"Bond ${c.deposit:,.0f} required to accept.")
+            return
+
+        board.pop(index)
+        self.cash -= c.deposit
 
         loads = max(1, math.ceil(c.qty / self.best_cap()))
         days = (DELIVERY_BASE_DAYS
                 + loads * DELIVERY_DAYS_PER_TRIP
                 + self.rng.uniform(0.0, DELIVERY_JITTER_DAYS))
+        days *= CONTRACT_KINDS.get(c.kind, CONTRACT_KINDS["standard"])["days"]
+        days = max(CONTRACT_MIN_DAYS, days)
         c.due_t = self.t + days * DAY_SECONDS
         c.accepted_t = self.t
         c.delivered = 0
@@ -319,16 +363,17 @@ class Game:
         if len(board) < self.contract_slots():
             board.append(self._contract(ship.loc))
 
-        self.emit(f"Accepted: {c.qty} {c.good} -> {c.dest} "
-                  f"({loads} loads, {days:.0f} days).")
+        self.emit(f"Accepted {c.kind}: {c.qty} {c.good} -> {c.dest} "
+                  f"({loads} loads, {days:.0f} days, bond ${c.deposit:,.0f}).")
 
     def abandon(self, index: int) -> None:
         if self.over:
             return
         if 0 <= index < len(self.active):
             c = self.active.pop(index)
-            self._add_rep(c.dest, -1)
-            self.emit(f"Dropped: {c.delivered}/{c.qty} {c.good} -> {c.dest}.")
+            self._add_rep(c.dest, CONTRACT_FAIL_REP)
+            self.emit(f"Dropped: {c.delivered}/{c.qty} {c.good} -> {c.dest} "
+                      f"(bond lost).")
 
     def ship_for_contract(self, c):
         for s in self.ships:
@@ -373,15 +418,19 @@ class Game:
             s.cargo[c.good] -= n
             left -= n
 
+        self._set_stock(c.dest, c.good, self.stock[c.dest][c.good] + take)
+
         payout = round(c.pay * take / c.qty, 2)
         self.cash += payout
         c.delivered += take
 
         if c.complete:
             self.active.pop(index)
+            self.cash += c.deposit
             self._add_rep(c.dest, +1)
             self.emit(f"Contract complete: {c.qty} {c.good} -> {c.dest}: "
-                      f"+${payout:,.0f} final.")
+                      f"+${payout:,.0f} (+${c.deposit:,.0f} bond).")
+            self._maybe_chain(c)
         else:
             self.emit(f"Unloaded {take}/{c.qty} {c.good} -> {c.dest}: "
                       f"+${payout:,.0f}  ({c.remaining} left).")
@@ -418,15 +467,21 @@ class Game:
                 n = min(s.cargo[c.good], left)
                 s.cargo[c.good] -= n
                 left -= n
+
+            self._set_stock(c.dest, c.good, self.stock[c.dest][c.good] + take)
+
             payout = round(c.pay * take / c.qty, 2)
             self.cash += payout
             c.delivered += take
             total_paid += payout
             units += take
+
             if c.complete:
                 self.active.remove(c)
                 completed += 1
+                self.cash += c.deposit
                 self._add_rep(c.dest, +1)
+                self._maybe_chain(c)
             else:
                 self.emit(f"Unloaded {take}/{c.qty} {c.good} -> {c.dest}: "
                           f"+${payout:,.0f}  ({c.remaining} left).")
@@ -438,6 +493,27 @@ class Game:
         else:
             self.emit(f"Nothing to unload at {dest}.")
         return total_paid
+
+    def _maybe_chain(self, c) -> None:
+        if c.chain >= CONTRACT_CHAIN_MAX:
+            return
+        if self.rng.random() >= CONTRACT_CHAIN_CHANCE:
+            return
+        candidates = [s for s in SYSTEMS if s != c.dest]
+        if not candidates:
+            return
+        candidates.sort(key=lambda s: self.markets[s][c.good], reverse=True)
+        dest = self.rng.choice(candidates[:2])
+        qty = max(1, int(round(c.qty * CONTRACT_CHAIN_QTY)))
+        pay = round(c.pay * CONTRACT_CHAIN_PAY, 2)
+        days = self.rng.uniform(*OFFER_DAYS)
+        follow = Contract(origin=c.dest, dest=dest, good=c.good, qty=qty,
+                          pay=pay, due_t=self.t + days * DAY_SECONDS,
+                          kind="standard",
+                          deposit=round(pay * CONTRACT_DEPOSIT, 2),
+                          chain=c.chain + 1)
+        self.offers[c.dest].append(follow)
+        self.emit(f"Follow-up at {c.dest}: {qty} {c.good} -> {dest}.")
 
     # ----------------------------------------------------------------- staff
     def hire(self) -> None:
@@ -486,6 +562,62 @@ class Game:
         ship.tank += spec.get("tank", 0)
         ship.speed *= 1.0 + spec.get("speed", 0.0)
         self.emit(f"{ship.name}: {spec['name']} Lv{level + 1} installed.")
+
+    # ------------------------------------------------------------- refining
+    def refine(self, out_qty: int | None = None) -> int:
+        if self.over:
+            return 0
+        ship = self.focus_ship
+        if not is_docked(ship):
+            self.emit("Dock first to refine.")
+            return 0
+        rate = SYSTEMS[ship.loc].get("refinery", 0)
+        if not rate:
+            self.emit(f"No refinery at {ship.loc}.")
+            return 0
+        if any(j["system"] == ship.loc for j in self.refine_jobs):
+            self.emit(f"Refinery at {ship.loc} is busy.")
+            return 0
+        max_out = ship.cargo[REFINE_IN] // REFINE_IN_QTY
+        if out_qty is None:
+            out_qty = max_out
+        out_qty = min(int(out_qty), max_out)
+        if out_qty <= 0:
+            self.emit(f"Not enough {REFINE_IN} to refine.")
+            return 0
+        if self.cash < REFINE_FEE:
+            self.emit(f"Refining fee is ${REFINE_FEE}.")
+            return 0
+        self.cash -= REFINE_FEE
+        ship.cargo[REFINE_IN] -= out_qty * REFINE_IN_QTY
+        days = max(REFINE_MIN_DAYS, out_qty / rate)
+        self.refine_jobs.append({"system": ship.loc, "out_qty": out_qty,
+                                 "ready_at": self.t + days * DAY_SECONDS,
+                                 "started": self.t})
+        self.emit(f"Batch started at {ship.loc}: {out_qty} {REFINE_OUT} "
+                  f"ready in {days:.1f}d.")
+        return out_qty
+
+    def collect_refined(self) -> int:
+        if self.over:
+            return 0
+        ship = self.focus_ship
+        if not is_docked(ship):
+            self.emit("Dock first to collect.")
+            return 0
+        available = self.warehouse.get(ship.loc, 0)
+        if available <= 0:
+            self.emit(f"Nothing waiting at {ship.loc}.")
+            return 0
+        space = ship.cap - shipped(ship)
+        if space <= 0:
+            self.emit("No cargo space.")
+            return 0
+        take = min(available, space)
+        self.warehouse[ship.loc] -= take
+        ship.cargo[REFINE_OUT] += take
+        self.emit(f"Collected {take} {REFINE_OUT} at {ship.loc}.")
+        return take
 
     # ------------------------------------------------------------- planning
     def add_plan_step(self, index: int, st: dict) -> None:
@@ -632,6 +764,13 @@ class Game:
                 self._advance_plan(ship)
                 return True
             self._block_plan(ship, "no cash to refuel")
+            return False
+
+        if kind == "refine":
+            if self.refine(qty or None) > 0:
+                self._advance_plan(ship)
+                return True
+            self._block_plan(ship, f"could not refine at {ship.loc}")
             return False
 
         self._advance_plan(ship)

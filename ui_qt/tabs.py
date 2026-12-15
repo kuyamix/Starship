@@ -4,7 +4,9 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QSpinBox, QTableView, QAbstractItemView,
                                QHeaderView)
 
-from core.config import (GOODS, SYSTEMS, SHIP_CLASSES, UPGRADES, FACTION_NAMES)
+from core.config import (GOODS, SYSTEMS, SELL_MARGIN, SHIP_CLASSES, UPGRADES,
+                         FACTION_NAMES, DAY_SECONDS,
+                         REFINE_IN, REFINE_IN_QTY, REFINE_OUT, REFINE_FEE)
 from core.models import is_docked, shipped
 from .models import MarketModel, OfferModel, ActiveModel, PriceGridModel
 from .starmap import StarMap
@@ -189,6 +191,37 @@ class CargoTab(Tab):
         self.foot.setStyleSheet("color:#8fa0bd;")
         lay.addWidget(self.foot)
 
+        # ---- refinery ----
+        self.refinery_box = QGroupBox("Refinery")
+        rv = QVBoxLayout(self.refinery_box)
+
+        self.refinery_head = QLabel()
+        rv.addWidget(self.refinery_head)
+
+        rrow = QHBoxLayout()
+        rrow.addWidget(QLabel("Metal to make"))
+        self.refine_qty = QSpinBox()
+        self.refine_qty.setRange(1, 999)
+        self.refine_qty.setValue(1)
+        rrow.addWidget(self.refine_qty)
+
+        self.b_refine = QPushButton("Start batch")
+        self.b_refine.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.b_refine.clicked.connect(self._refine_clicked)
+        rrow.addWidget(self.b_refine)
+
+        self.b_collect = QPushButton("Collect")
+        self.b_collect.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.b_collect.clicked.connect(self._collect_clicked)
+        rrow.addWidget(self.b_collect)
+        rrow.addStretch(1)
+        rv.addLayout(rrow)
+
+        self.refinery_status = QLabel()
+        self.refinery_status.setStyleSheet("color:#8fa0bd;")
+        rv.addWidget(self.refinery_status)
+        lay.addWidget(self.refinery_box)
+
         self.b_qty_buy.clicked.connect(lambda: self._act("buy", self.qty.value()))
         self.b_max_buy.clicked.connect(lambda: self._act("buy", None))
         self.b_qty_sell.clicked.connect(lambda: self._act("sell", self.qty.value()))
@@ -203,6 +236,14 @@ class CargoTab(Tab):
         getattr(self.game, kind)(self.combo.currentText(), qty)
         self.app.sync()
 
+    def _refine_clicked(self):
+        self.game.refine(self.refine_qty.value())
+        self.app.sync()
+
+    def _collect_clicked(self):
+        self.game.collect_refined()
+        self.app.sync()
+
     def set_game(self, game):
         self.model.set_game(game)
         self.refresh()
@@ -211,6 +252,7 @@ class CargoTab(Tab):
         g = self.game
         s = g.focus_ship
         docked = is_docked(s)
+
         self.head.setText(f"{s.name} @ {s.loc}" if docked
                           else f"{s.name} in transit - no trading")
         self.model.refresh()
@@ -220,6 +262,36 @@ class CargoTab(Tab):
         self.foot.setText(
             f"Cargo {shipped(s)}/{s.cap}   Space {s.cap - shipped(s)}   "
             f"Cash ${g.cash:,.0f}")
+
+        rate = SYSTEMS[s.loc].get("refinery", 0) if docked else 0
+        if not docked or not rate:
+            self.refinery_box.setVisible(False)
+            return
+
+        self.refinery_box.setVisible(True)
+        max_out = int(s.cargo.get(REFINE_IN, 0)) // REFINE_IN_QTY
+        busy = any(j["system"] == s.loc for j in g.refine_jobs)
+        w = g.warehouse.get(s.loc, 0)
+
+        self.refinery_head.setText(
+            f"{s.loc} — {rate} metal/day · ${REFINE_FEE}/batch · "
+            f"{REFINE_IN} 2 → {REFINE_OUT} 1")
+
+        self.refine_qty.setMaximum(max(1, max_out))
+        self.b_refine.setEnabled(max_out > 0 and not busy and not g.over)
+        self.b_collect.setEnabled(w > 0 and not g.over)
+
+        jobs = [j for j in g.refine_jobs if j["system"] == s.loc]
+        if jobs:
+            j = jobs[0]
+            left = max(0.0, (j["ready_at"] - g.t) / DAY_SECONDS)
+            job_txt = f"Batch: {j['out_qty']} metal — {left:.1f}d left"
+        else:
+            job_txt = "No batch running."
+
+        self.refinery_status.setText(
+            f"{job_txt}   Warehouse: {w} metal   "
+            f"max batch: {max_out} metal ({max_out * REFINE_IN_QTY} ore)")
 
 
 # -------------------------------------------------------------- Market
@@ -231,11 +303,15 @@ class MarketTab(Tab):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         note = QLabel("You sell at 90% of listed. Green = cheapest system, "
-                      "red = dearest, ? = uncharted.")
+                      "red = dearest, ? = uncharted. Stock bar = units left.")
         note.setStyleSheet("color:#8fa0bd;")
         lay.addWidget(note)
 
         self.grid = make_table(self.model)
+        self.grid.verticalHeader().setVisible(True)
+        self.grid.verticalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents)
+        self.grid.verticalHeader().setDefaultSectionSize(46)
         lay.addWidget(self.grid, 1)
 
         self.chart = PriceChart(app.game, good="ore")
@@ -257,6 +333,7 @@ class MarketTab(Tab):
 
     def refresh(self):
         self.model.refresh()
+        self.grid.resizeRowsToContents()
 
 
 # ----------------------------------------------------------- Contracts
@@ -462,7 +539,7 @@ class ShipyardTab(Tab):
         self.note.setText(f"Cash ${g.cash:,.0f}   New ships spawn at {s.loc}.")
 
 
-# ----------------------------------------------------------------- Map
+# ---------------------------------------------------------------- Map
 class MapTab(Tab):
     def __init__(self, app):
         super().__init__(app)

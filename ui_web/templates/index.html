@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Freighter</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="top">
+  <div id="status"></div>
+  <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+    <details class="menu" id="mainMenu">
+      <summary>☰ Menu</summary>
+      <div class="menu-panel">
+        <div class="menu-title">Navigate</div>
+        <button onclick="menuGo('fleet')">Fleet</button>
+        <button onclick="menuGo('cargo')">Cargo</button>
+        <button onclick="menuGo('market')">Market</button>
+        <button onclick="menuGo('contracts')">Contracts</button>
+        <button onclick="menuGo('map')">Map</button>
+        <button onclick="menuGo('shipyard')">Shipyard</button>
+        <button onclick="menuGo('route')">Route</button>
+        <div class="menu-title">Game</div>
+        <button id="menuPause" onclick="menuAct('pause')">Pause</button>
+        <button onclick="menuAct('speed',{value:1})">Speed x1</button>
+        <button onclick="menuAct('speed',{value:2})">Speed x2</button>
+        <button onclick="menuAct('speed',{value:4})">Speed x4</button>
+        <button onclick="menuAct('new')">New run</button>
+        <div class="menu-title">Save</div>
+        <button onclick="openSlots('save')">Save game…</button>
+        <button onclick="openSlots('load')">Load game…</button>
+      </div>
+    </details>
+    <button onclick="act('pause')" id="btnPause">Pause</button>
+    <button onclick="act('speed',{value:1})">x1</button>
+    <button onclick="act('speed',{value:2})">x2</button>
+    <button onclick="act('speed',{value:4})">x4</button>
+    <button onclick="act('new')">New run</button>
+  </div>
+</div>
+<div id="tabs">
+  <button id="tab-fleet" onclick="setTab('fleet')">Fleet</button>
+  <button id="tab-cargo" onclick="setTab('cargo')">Cargo</button>
+  <button id="tab-market" onclick="setTab('market')">Market</button>
+  <button id="tab-contracts" onclick="setTab('contracts')">Contracts</button>
+  <button id="tab-map" onclick="setTab('map')">Map</button>
+  <button id="tab-shipyard" onclick="setTab('shipyard')">Shipyard</button>
+  <button id="tab-route" onclick="setTab('route')">Route</button>
+</div>
+<div id="content"></div>
+<pre id="log"></pre>
+
+<div id="slotModal" class="modal">
+  <div class="modal-box">
+    <div id="slotTitle" class="menu-title">Save game</div>
+    <div id="slotList"></div>
+    <button onclick="closeSlots()">Cancel</button>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
