@@ -127,3 +127,6 @@ def rep_tier_index(level: int) -> int:
 
 def rep_tier(level: int) -> str:
     return REP_TIER_NAMES[rep_tier_index(level)]
+
+# goods that are never sold on the market - only made by refining
+MANUFACTURED = {REFINE_OUT}              # {"metal"}
